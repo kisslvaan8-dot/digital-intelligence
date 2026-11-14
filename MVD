@@ -1,0 +1,164 @@
+import pandas as pd
+import matplotlib.pyplot as plt
+import seaborn as sns
+import numpy as np
+import re
+
+# 1. ЗАГРУЗКА ДАННЫХ
+file_path = "/content/Messages_МосУ_МВД_России_имени_В_Я_Кикотя.csv"
+
+df = pd.read_csv(
+    file_path,
+    sep=";",
+    encoding="utf-8-sig",
+    engine="python",
+    on_bad_lines="warn"
+)
+
+df.columns = df.columns.str.strip()
+
+# 2. ПОДГОТОВКА ДАННЫХ
+df["views"] = pd.to_numeric(df["views"], errors="coerce")
+df["message"] = df["message"].fillna("").astype(str)
+
+# Убираем записи без текста и просмотров
+df = df[
+    (df["message"].str.strip() != "") &
+    (df["message"] != "MediaMessage") &
+    (df["views"].notna()) &
+    (df["views"] >= 0)
+].copy()
+
+# Удаляем повторяющиеся сообщения
+if "message_id" in df.columns:
+    df = df.drop_duplicates(subset=["message_id"])
+
+# 3. КЛЮЧЕВЫЕ СЛОВА ПО ТЕМАМ
+topics = {
+    "Образование и учёба": [
+        "обучени", "заняти", "лекци", "семинар",
+        "экзамен", "учебн", "образован", "курсант"
+    ],
+    "Спорт и соревнования": [
+        "спорт", "соревнован", "турнир", "футбол",
+        "волейбол", "плавани", "чемпионат",
+        "первенств", "спартакиад"
+    ],
+    "Мероприятия и праздники": [
+        "праздник", "концерт", "торжеств",
+        "церемони", "фестиваль", "мероприяти",
+        "празднован"
+    ],
+    "Патриотические события": [
+        "патриот", "побед", "ветеран",
+        "геро", "памят", "отечеств",
+        "возложени", "мемориал"
+    ],
+    "Достижения и награды": [
+        "наград", "победител", "диплом",
+        "достижени", "медал", "лауреат",
+        "награжден", "призер", "призёр"
+    ],
+    "Наука и конференции": [
+        "научн", "исследован", "конференци",
+        "форум", "диссертаци", "симпозиум",
+        "круглый стол"
+    ],
+    "Поступление и профориентация": [
+        "абитуриент", "поступлен", "приемная комисси",
+        "приёмная комисси", "день открытых дверей",
+        "профориентаци", "поступающ"
+    ]
+}
+
+# 4. ОПРЕДЕЛЕНИЕ ТЕМЫ ПУБЛИКАЦИИ
+def determine_topic(text):
+    text = text.lower()
+
+    scores = {}
+
+    for topic, keywords in topics.items():
+        scores[topic] = sum(
+            1 for word in keywords if word in text
+        )
+
+    max_score = max(scores.values())
+
+    if max_score == 0:
+        return "Другие темы"
+
+    return max(scores, key=scores.get)
+
+df["topic"] = df["message"].apply(determine_topic)
+
+# 5. РАСЧЁТ ПОКАЗАТЕЛЕЙ
+result = (
+    df.groupby("topic")
+    .agg(
+        publications=("views", "count"),
+        average_views=("views", "mean"),
+        total_views=("views", "sum")
+    )
+    .reset_index()
+    .sort_values("average_views", ascending=False)
+)
+
+result["average_views"] = result["average_views"].round(0)
+
+print("АНАЛИЗ ПОПУЛЯРНОСТИ ТЕМ")
+display(result)
+
+# 6. ПОСТРОЕНИЕ ГРАФИКА
+sns.set_theme(style="whitegrid")
+
+plt.figure(figsize=(13, 7))
+
+colors = sns.color_palette("Blues_r", len(result))
+
+bars = plt.barh(
+    result["topic"],
+    result["average_views"],
+    color=colors
+)
+
+plt.gca().invert_yaxis()
+
+plt.title(
+    "Самые популярные темы публикаций Telegram-канала МВД",
+    fontsize=16,
+    fontweight="bold",
+    pad=20
+)
+
+plt.xlabel("Среднее количество просмотров", fontsize=12)
+plt.ylabel("Тематика публикаций", fontsize=12)
+
+for bar in bars:
+    width = bar.get_width()
+    plt.text(
+        width + result["average_views"].max() * 0.01,
+        bar.get_y() + bar.get_height() / 2,
+        f"{width:,.0f}".replace(",", " "),
+        va="center",
+        fontsize=11
+    )
+
+plt.xlim(0, result["average_views"].max() * 1.18)
+plt.tight_layout()
+plt.show()
+
+# 7. АВТОМАТИЧЕСКИЙ ВЫВОД
+top = result.iloc[0]
+
+print("\nВЫВОД ИССЛЕДОВАНИЯ")
+print(
+    f"Самая популярная тема — «{top['topic']}»."
+)
+print(
+    f"Среднее количество просмотров: "
+    f"{top['average_views']:,.0f}."
+)
+print(
+    f"Количество публикаций по теме: "
+    f"{int(top['publications'])}."
+)
